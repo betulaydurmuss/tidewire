@@ -186,6 +186,22 @@ func TestWindowFullAndFlight(t *testing.T) {
 	}
 }
 
+func TestRTTSamplesFollowKarn(t *testing.T) {
+	c := newConv(t)
+	c.handshake()
+	// Client data acknowledged by the server one path later.
+	c.at(60).send(true, c.cisn+1, c.sisn+1, decode.ACK|decode.PSH, 200, 65535, decode.Options{WScale: -1})
+	c.at(100).send(false, c.sisn+1, c.cisn+201, decode.ACK, 0, 65535, decode.Options{WScale: -1})
+	// A retransmitted request gives no sample.
+	c.at(200).send(true, c.cisn+201, c.sisn+1, decode.ACK|decode.PSH, 100, 65535, decode.Options{WScale: -1})
+	c.at(600).send(true, c.cisn+201, c.sisn+1, decode.ACK|decode.PSH, 100, 65535, decode.Options{WScale: -1})
+	c.at(640).send(false, c.sisn+1, c.cisn+301, decode.ACK, 0, 65535, decode.Options{WScale: -1})
+	pts := c.flow().Dirs[ToServer].RTT.Points()
+	if len(pts) != 1 || pts[0].RTT != 40*time.Millisecond {
+		t.Fatalf("samples %+v", pts)
+	}
+}
+
 func TestStall(t *testing.T) {
 	c := newConv(t)
 	c.handshake()
@@ -207,5 +223,92 @@ func TestKeepAliveIsNotRetransmission(t *testing.T) {
 	d := c.flow().Dirs[ToClient]
 	if d.Counts[EvKeepAlive] != 1 || d.Counts[EvRetransmit]+d.Counts[EvRTO]+d.Counts[EvSpurious] != 0 {
 		t.Fatalf("%v", d.Counts)
+	}
+}
+
+func TestCloseAndPortReuse(t *testing.T) {
+	c := newConv(t)
+	c.handshake()
+	c.at(60).send(true, c.cisn+1, c.sisn+1, decode.FIN|decode.ACK, 0, 1000, decode.Options{WScale: -1})
+	c.at(100).send(false, c.sisn+1, c.cisn+2, decode.FIN|decode.ACK, 0, 1000, decode.Options{WScale: -1})
+	if c.e.Flows()[0].State != StateClosed {
+		t.Fatalf("state %s", c.e.Flows()[0].State)
+	}
+	c.cisn = 90000
+	c.handshake()
+	if n := len(c.e.Flows()); n != 2 {
+		t.Fatalf("want a second flow, got %d", n)
+	}
+}
+
+func TestMidstreamGuessesServerByPort(t *testing.T) {
+	c := newConv(t)
+	c.srvData(0, 0, 100)
+	f := c.flow()
+	if !f.Midstream || f.Server != srv.String() || f.State != StateMidstream {
+		t.Fatalf("%+v", f)
+	}
+}
+
+func TestSequenceWrap(t *testing.T) {
+	c := newConv(t)
+	c.sisn = 0xffffffff - 1500
+	c.handshake()
+	c.srvData(50, 0, 1000)
+	c.srvData(50.1, 1000, 1000) // crosses zero
+	c.cliAck(51, 2000, 60000)
+	d := c.flow().Dirs[ToClient]
+	if d.Unique != 2000 || d.Counts[EvRetransmit]+d.Counts[EvLost]+d.Counts[EvOutOfOrder]+d.Counts[EvSpurious] != 0 {
+		t.Fatalf("unique %d counts %v", d.Unique, d.Counts)
+	}
+}
+
+func TestMaxFlowsAndSkip(t *testing.T) {
+	e := New(Config{MaxFlows: 1})
+	p := decode.Packet{Src: cli.Addr(), Dst: srv.Addr()}
+	p.TCP.SrcPort, p.TCP.DstPort = 1, 2
+	e.Feed(t0, p)
+	p.TCP.SrcPort = 3
+	e.Feed(t0, p)
+	e.Skip(time.Time{})
+	s := e.Stats()
+	if len(e.Flows()) != 1 || s.FlowsDropped != 1 || s.Skipped != 1 || s.Packets != 3 || !s.Last.Equal(t0) {
+		t.Fatalf("%+v", s)
+	}
+	if e.Flow(1) == nil || e.Flow(2) != nil || e.Flow(0) != nil {
+		t.Fatal("Flow lookup")
+	}
+}
+
+func TestSeriesThins(t *testing.T) {
+	s := newSeries[int](10)
+	for i := range 1000 {
+		s.add(i)
+	}
+	pts := s.Points()
+	if len(pts) >= 10 || len(pts) < 4 {
+		t.Fatalf("kept %d", len(pts))
+	}
+	for i := 1; i < len(pts); i++ {
+		if pts[i] <= pts[i-1] {
+			t.Fatal("not increasing")
+		}
+	}
+}
+
+func TestThroughputWidens(t *testing.T) {
+	var tp throughput
+	tp.add(0, 10)
+	tp.add(50*time.Millisecond, 5)
+	tp.add(time.Hour, 7)
+	if len(tp.buckets) > maxBuckets || tp.width <= 100*time.Millisecond {
+		t.Fatalf("buckets %d width %v", len(tp.buckets), tp.width)
+	}
+	var sum int64
+	for _, b := range tp.buckets {
+		sum += b
+	}
+	if sum != 22 || tp.buckets[0] != 15 {
+		t.Fatalf("sum %d first %d", sum, tp.buckets[0])
 	}
 }
