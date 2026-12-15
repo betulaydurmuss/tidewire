@@ -11,6 +11,7 @@ import (
 	"container/heap"
 	"math/rand/v2"
 	"net/netip"
+	"slices"
 	"time"
 
 	"github.com/betulaydurmuss/tidewire/internal/decode"
@@ -500,10 +501,15 @@ func (s *sim) sackBlocks() []decode.Block {
 	if !s.c.sack {
 		return nil
 	}
+	starts := make([]int64, 0, len(s.ooo))
+	for st := range s.ooo {
+		starts = append(starts, st)
+	}
+	slices.Sort(starts)
 	var b []decode.Block
 	base := s.sndISN() + 1
-	for st, e := range s.ooo {
-		b = append(b, decode.Block{Left: base + uint32(st), Right: base + uint32(e)}) //nolint:gosec // modular
+	for _, st := range starts {
+		b = append(b, decode.Block{Left: base + uint32(st), Right: base + uint32(s.ooo[st])}) //nolint:gosec // modular
 		if len(b) == 3 {
 			break
 		}

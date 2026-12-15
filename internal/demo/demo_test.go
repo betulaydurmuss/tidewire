@@ -98,6 +98,21 @@ func hasCode(r analyze.Result, code string) bool {
 	return false
 }
 
+func TestFramesAreOrderedAndStable(t *testing.T) {
+	a, b := Frames(), Frames()
+	if len(a) != len(b) || len(a) < 1000 {
+		t.Fatalf("frames %d %d", len(a), len(b))
+	}
+	for i := range a {
+		if i > 0 && a[i].At < a[i-1].At {
+			t.Fatal("not in time order")
+		}
+		if a[i].At != b[i].At || !bytes.Equal(a[i].Data, b[i].Data) {
+			t.Fatal("two runs differ")
+		}
+	}
+}
+
 func TestReplayStopsOnCancel(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
