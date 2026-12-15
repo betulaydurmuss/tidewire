@@ -287,6 +287,27 @@ func TestSequenceWrap(t *testing.T) {
 	}
 }
 
+func TestRampTime(t *testing.T) {
+	c := newConv(t)
+	c.handshake()
+	off := 0
+	ms := 50.0
+	for round := 1; round <= 4; round++ {
+		for range round * 2 {
+			c.srvData(ms, off, 1000)
+			off += 1000
+		}
+		ms += 40
+		c.cliAck(ms, off, 60000)
+		ms += 0.1
+	}
+	f := c.flow()
+	d := f.Dirs[ToClient]
+	if !d.Estimated || d.MaxFlight < 8000 || d.RampTime < 100*time.Millisecond {
+		t.Fatalf("flight %d ramp %v", d.MaxFlight, d.RampTime)
+	}
+}
+
 func TestMaxFlowsAndSkip(t *testing.T) {
 	e := New(Config{MaxFlows: 1})
 	p := decode.Packet{Src: cli.Addr(), Dst: srv.Addr()}

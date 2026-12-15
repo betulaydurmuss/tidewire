@@ -14,6 +14,7 @@ package flow
 
 import (
 	"net/netip"
+	"sort"
 	"time"
 
 	"github.com/betulaydurmuss/tidewire/internal/decode"
@@ -154,6 +155,9 @@ type Dir struct {
 	MaxWindow int64 `json:"maxWindow"`
 	MinWindow int64 `json:"minWindow"`
 	// MaxFlight is the most data this side had unacknowledged at once.
+	// When Estimated is set the capture was taken next to the receiver and
+	// flight is reconstructed from acknowledgements one round trip old.
+	Estimated bool  `json:"flightEstimated"`
 	MaxFlight int64 `json:"maxFlight"`
 	// InitialWindow is the data sent before the first acknowledgement of
 	// data from the other side.
@@ -182,6 +186,7 @@ type Dir struct {
 	pending   []pend
 	lastSend  time.Duration
 	lastAdv   time.Duration // when hi last advanced
+	hist      []ackRec      // recent acknowledgements this side sent
 	peak      int64
 	peakAt    time.Duration
 
@@ -559,6 +564,18 @@ func (f *Flow) ack(at time.Duration, di int, d, o *Dir, p decode.Packet) {
 		}
 	}
 	d.Acks.add(AckPoint{At: at, Ack: ackRel, Win: ackRel + win})
+	if !syn {
+		d.hist = append(d.hist, ackRec{at: at, ack: ackRel, win: win})
+		// Keep only what a lagged lookup can still ask for.
+		keep := f.srtt() + time.Second
+		n := 0
+		for n+1 < len(d.hist) && d.hist[n+1].at < at-keep {
+			n++
+		}
+		if n > 0 && n*2 >= len(d.hist) {
+			d.hist = append(d.hist[:0], d.hist[n:]...)
+		}
+	}
 }
 
 func (f *Flow) rttSample(at time.Duration, o *Dir, ackRel int64) {
@@ -626,8 +643,14 @@ func (f *Flow) data(at time.Duration, di int, d, o *Dir, p decode.Packet) {
 		d.lastAdv = at
 		d.Unique = d.hi
 	}
-	// Flight and the receive window that bounds it.
+	// Flight and the receive window that bounds it, as the sender knew
+	// them. Near the receiver that is what the receiver said one sender
+	// round trip ago.
 	ack, win, ok := o.ack, o.Window, o.haveAck
+	if lag := f.lag(di); lag > 0 {
+		d.Estimated = true
+		ack, win, ok = o.ackAt(at - lag)
+	}
 	if !ok {
 		return
 	}
@@ -645,6 +668,45 @@ func (f *Flow) data(at time.Duration, di int, d, o *Dir, p decode.Packet) {
 	if win > 0 && flight >= win && kind == "" {
 		f.event(Event{At: at, Dir: di, Kind: EvWindowFull, Seq: seq, Len: int(flight)})
 	}
+}
+
+// lag is how far behind the capture point the sender of direction di is,
+// when the capture was taken next to the receiver: the sender sees each
+// acknowledgement that much later. It is zero when the capture is near
+// the sender or its position is unknown.
+func (f *Flow) lag(di int) time.Duration {
+	hs := f.Handshake
+	if !hs.SawSYNACK || !hs.SawACK {
+		return 0
+	}
+	if di == ToClient && hs.ServerRTT > 2*hs.ClientRTT {
+		return hs.ServerRTT
+	}
+	if di == ToServer && hs.ClientRTT > 2*hs.ServerRTT {
+		return hs.ClientRTT
+	}
+	return 0
+}
+
+type ackRec struct {
+	at  time.Duration
+	ack int64
+	win int64
+}
+
+// ackAt returns the last acknowledgement and window this side sent at or
+// before t.
+func (d *Dir) ackAt(t time.Duration) (ack, win int64, ok bool) {
+	h := d.hist
+	i := sort.Search(len(h), func(i int) bool { return h[i].at > t })
+	if i == 0 {
+		if len(h) > 0 {
+			// Nothing acknowledged yet as far as the sender knows.
+			return 0, h[0].win, true
+		}
+		return 0, 0, false
+	}
+	return h[i-1].ack, h[i-1].win, true
 }
 
 // classifyRepeat names a segment that does not advance the sequence space.
