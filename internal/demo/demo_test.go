@@ -60,6 +60,7 @@ func TestScenariosShowWhatTheyShould(t *testing.T) {
 	}
 	want := map[string]string{
 		"192.0.2.10:50111": analyze.LimitLoss,
+		"192.0.2.10:50112": analyze.LimitReceiver,
 		"192.0.2.10:50113": analyze.LimitWindow,
 		"192.0.2.10:50114": analyze.LimitHandshake,
 	}

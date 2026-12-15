@@ -407,6 +407,10 @@ func (s *sim) window() int64 { return max(s.c.rbuf-s.buffered, 0) }
 
 func (s *sim) advertise() uint16 {
 	w := s.window()
+	if w < int64(s.c.mss) {
+		// Silly window avoidance: less than a segment of room is no room.
+		w = 0
+	}
 	if s.c.wscale {
 		w >>= 7
 	}
