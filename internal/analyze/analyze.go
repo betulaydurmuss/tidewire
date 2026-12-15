@@ -213,6 +213,8 @@ func limiter(f *flow.Flow, r Result) (string, string) {
 		return LimitLoss, "Packet loss forced retransmissions and cut the sending rate."
 	case has(r, "no-window-scaling") || has(r, "window-full"):
 		return LimitWindow, "The receive window, not the network, set the pace."
+	case has(r, "syn-retry") || has(r, "slow-handshake"):
+		return LimitHandshake, fmt.Sprintf("Opening the connection took %s.", ms(f.Handshake.ACK-firstSYN(f)))
 	case has(r, "stall"):
 		return LimitStall, "The connection went quiet with data outstanding."
 	case has(r, "reset"):
@@ -228,6 +230,17 @@ func limiter(f *flow.Flow, r Result) (string, string) {
 		}
 	}
 	return LimitNone, "Nothing in the capture held it back beyond the path itself."
+}
+
+// firstSYN is when the first SYN was sent: retries are a second apart and
+// more, and the handshake keeps only the last one.
+func firstSYN(f *flow.Flow) time.Duration {
+	for _, e := range f.Events {
+		if e.Kind == flow.EvSYN {
+			return e.At
+		}
+	}
+	return f.Handshake.SYN
 }
 
 func grade(score int) string {
