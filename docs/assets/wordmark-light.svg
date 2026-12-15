@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="440" height="96" viewBox="0 0 440 96">
+  <g fill="none" stroke-linecap="round">
+    <path d="M8 56 C22 28, 36 28, 50 46 S78 66, 92 34" stroke="#0f6e78" stroke-width="5"/>
+    <path d="M8 72 H92" stroke="#c9c1ae" stroke-width="3"/>
+  </g>
+  <text x="110" y="60" font-family="Iowan Old Style, Palatino Linotype, Palatino, Georgia, serif" font-size="46" font-weight="600" fill="#1f2a30">tidewire</text>
+  <text x="112" y="84" font-family="Segoe UI, Helvetica, Arial, sans-serif" font-size="14" letter-spacing="0.4" fill="#6b7378">how each TCP connection behaved, and what held it back</text>
+</svg>
