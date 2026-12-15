@@ -153,3 +153,59 @@ func TestOutOfOrder(t *testing.T) {
 		t.Fatalf("%v", d.Counts)
 	}
 }
+
+func TestZeroWindowAndProbe(t *testing.T) {
+	c := newConv(t)
+	c.handshake()
+	c.srvData(50, 0, 1000)
+	c.cliAck(51, 1000, 0)
+	c.srvData(300, 1000, 1) // probe
+	c.cliAck(301, 1000, 0)
+	c.cliAck(2051, 1000, 30000)
+	f := c.flow()
+	cd, sd := f.Dirs[ToServer], f.Dirs[ToClient]
+	if cd.Counts[EvZeroWindow] != 1 || cd.Counts[EvWindowOpen] != 1 || cd.ZeroWindowTime != 2*time.Second {
+		t.Fatalf("client %v %v", cd.Counts, cd.ZeroWindowTime)
+	}
+	if sd.Counts[EvProbe] != 1 || sd.Counts[EvRetransmit] != 0 {
+		t.Fatalf("server %v", sd.Counts)
+	}
+}
+
+func TestWindowFullAndFlight(t *testing.T) {
+	c := newConv(t)
+	c.handshake()
+	// The server learns of the small window one server round trip later.
+	c.cliAck(42, 0, 3000)
+	c.srvData(90, 0, 1000)
+	c.srvData(90.1, 1000, 1000)
+	c.srvData(90.2, 2000, 1000)
+	d := c.flow().Dirs[ToClient]
+	if d.Counts[EvWindowFull] != 1 || d.MaxFlight != 3000 || d.InitialWindow != 3000 {
+		t.Fatalf("%v flight %d iw %d", d.Counts, d.MaxFlight, d.InitialWindow)
+	}
+}
+
+func TestStall(t *testing.T) {
+	c := newConv(t)
+	c.handshake()
+	c.cliAck(42, 0, 60000)
+	c.srvData(50, 0, 1000)
+	c.srvData(1550, 0, 1000)
+	f := c.flow()
+	if f.Stalls != 1 || f.StallTime != 1500*time.Millisecond || f.Dirs[ToClient].Counts[EvStall] != 1 {
+		t.Fatalf("stalls %d %v %v", f.Stalls, f.StallTime, f.Dirs[ToClient].Counts)
+	}
+}
+
+func TestKeepAliveIsNotRetransmission(t *testing.T) {
+	c := newConv(t)
+	c.handshake()
+	c.srvData(50, 0, 1000)
+	c.cliAck(51, 1000, 60000)
+	c.srvData(5000, 999, 1)
+	d := c.flow().Dirs[ToClient]
+	if d.Counts[EvKeepAlive] != 1 || d.Counts[EvRetransmit]+d.Counts[EvRTO]+d.Counts[EvSpurious] != 0 {
+		t.Fatalf("%v", d.Counts)
+	}
+}
