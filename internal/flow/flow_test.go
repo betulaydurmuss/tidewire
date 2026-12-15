@@ -123,3 +123,33 @@ func TestWindowScaling(t *testing.T) {
 		t.Fatalf("unscaled window %d", got)
 	}
 }
+
+func TestRTOAndSpurious(t *testing.T) {
+	c := newConv(t)
+	c.handshake()
+	c.srvData(50, 0, 1000)
+	c.srvData(450, 0, 1000) // nothing heard for 400 ms: timeout
+	c.cliAck(451, 1000, 60000)
+	c.srvData(460, 0, 1000) // already acknowledged
+	f := c.flow()
+	d := f.Dirs[ToClient]
+	if d.Counts[EvRTO] != 1 || d.Counts[EvSpurious] != 1 {
+		t.Fatalf("%v", d.Counts)
+	}
+	if f.Stalls != 0 {
+		// The gap is 400 ms, under the 500 ms floor.
+		t.Fatalf("stalls %d", f.Stalls)
+	}
+}
+
+func TestOutOfOrder(t *testing.T) {
+	c := newConv(t)
+	c.handshake()
+	c.srvData(50, 0, 1000)
+	c.srvData(50.2, 2000, 1000)
+	c.srvData(50.4, 1000, 1000)
+	d := c.flow().Dirs[ToClient]
+	if d.Counts[EvLost] != 1 || d.Counts[EvOutOfOrder] != 1 || d.Counts[EvRetransmit] != 0 {
+		t.Fatalf("%v", d.Counts)
+	}
+}
