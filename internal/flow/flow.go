@@ -780,3 +780,25 @@ func (f *Flow) Finish() {
 		}
 	}
 }
+
+// Clone returns a copy of the flow that later packets will not change,
+// with the series points copied out.
+func (f *Flow) Clone() *Flow {
+	c := *f
+	c.Events = append([]Event(nil), f.Events...)
+	for i, d := range f.Dirs {
+		dc := *d
+		dc.Counts = make(map[string]int, len(d.Counts))
+		for k, v := range d.Counts {
+			dc.Counts[k] = v
+		}
+		dc.Segs.pts = append([]SegPoint(nil), d.Segs.pts...)
+		dc.Acks.pts = append([]AckPoint(nil), d.Acks.pts...)
+		dc.Flight.pts = append([]FlightPoint(nil), d.Flight.pts...)
+		dc.RTT.pts = append([]RTTPoint(nil), d.RTT.pts...)
+		dc.pending = nil
+		dc.hist = nil
+		c.Dirs[i] = &dc
+	}
+	return &c
+}

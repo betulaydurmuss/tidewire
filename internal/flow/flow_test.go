@@ -357,3 +357,19 @@ func TestThroughputWidens(t *testing.T) {
 		t.Fatalf("sum %d first %d", sum, tp.buckets[0])
 	}
 }
+
+func TestCloneIsIndependent(t *testing.T) {
+	c := newConv(t)
+	c.handshake()
+	c.srvData(50, 0, 1000)
+	f := c.e.Flows()[0]
+	cl := f.Clone()
+	c.srvData(60, 1000, 1000)
+	c.srvData(70, 0, 1000)
+	if cl.Dirs[ToClient].Unique != 1000 || len(cl.Dirs[ToClient].Segs.Points()) != 1 || len(cl.Events) != len(cl.Events[:2]) {
+		t.Fatalf("clone changed: %+v", cl.Dirs[ToClient])
+	}
+	if f.Dirs[ToClient].Unique != 2000 || cl.Dirs[ToClient].Counts[EvRetransmit]+cl.Dirs[ToClient].Counts[EvRTO] != 0 {
+		t.Fatal("original not updated or clone counts shared")
+	}
+}
