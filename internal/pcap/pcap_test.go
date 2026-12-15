@@ -2,6 +2,7 @@ package pcap
 
 import (
 	"bytes"
+	"context"
 	"encoding/binary"
 	"errors"
 	"io"
@@ -223,4 +224,81 @@ func TestResolution(t *testing.T) {
 	if got := in.time(1_000_000_000_500_000); got != time.Unix(1000, 500).UTC() {
 		t.Fatalf("picoseconds: %v", got)
 	}
+}
+
+func TestFollowWaitsForMore(t *testing.T) {
+	var file bytes.Buffer
+	w, _ := NewWriter(&file, LinkEthernet)
+	_ = w.Write(time.Unix(1, 0), []byte{1})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	src := &growing{}
+	src.add(file.Bytes())
+	r, err := NewReader(Follow(ctx, src, time.Millisecond))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.Next(); err != nil {
+		t.Fatal(err)
+	}
+	got := make(chan Packet, 1)
+	go func() {
+		p, err := r.Next()
+		if err == nil {
+			got <- p
+		}
+	}()
+	time.Sleep(10 * time.Millisecond)
+	file.Reset()
+	w2 := &Writer{w: &file, link: LinkEthernet}
+	_ = w2.Write(time.Unix(2, 0), []byte{2, 2})
+	src.add(file.Bytes())
+	select {
+	case p := <-got:
+		if len(p.Data) != 2 {
+			t.Fatalf("packet %+v", p)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("follow did not pick up the appended packet")
+	}
+	cancel()
+}
+
+func TestFollowStopsOnCancel(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	n, err := Follow(ctx, &growing{}, time.Millisecond).Read(make([]byte, 4))
+	if n != 0 || !errors.Is(err, io.EOF) {
+		t.Fatalf("got %d %v", n, err)
+	}
+}
+
+// growing is a reader whose data can be appended to while it is read.
+type growing struct {
+	mu   chan struct{}
+	data []byte
+}
+
+func (g *growing) lock() {
+	if g.mu == nil {
+		g.mu = make(chan struct{}, 1)
+	}
+	g.mu <- struct{}{}
+}
+
+func (g *growing) add(b []byte) {
+	g.lock()
+	g.data = append(g.data, b...)
+	<-g.mu
+}
+
+func (g *growing) Read(p []byte) (int, error) {
+	g.lock()
+	defer func() { <-g.mu }()
+	if len(g.data) == 0 {
+		return 0, io.EOF
+	}
+	n := copy(p, g.data)
+	g.data = g.data[n:]
+	return n, nil
 }
