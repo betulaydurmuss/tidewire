@@ -1,0 +1,19 @@
+# Serves the capture files in ./captures read-only. The container listens on
+# all of its own interfaces, but the panel is published on the host's
+# loopback only.
+services:
+  tidewire:
+    build:
+      context: ..
+    image: tidewire:local
+    command: ["serve", "-addr", "0.0.0.0:8760", "-listen-any", "-max-upload", "0", "/captures/*.pcap*"]
+    environment:
+      TIDEWIRE_TOKEN: ${TIDEWIRE_TOKEN:-change-me}
+    volumes:
+      - ./captures:/captures:ro
+    ports:
+      - "127.0.0.1:8760:8760"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
