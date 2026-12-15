@@ -657,7 +657,9 @@ func (f *Flow) classifyRepeat(at time.Duration, d, o *Dir, seq, end int64) strin
 	switch {
 	case o.haveAck && end <= o.ack:
 		return EvSpurious
-	case o.dupAcks >= 2 && at-o.lastDup < 20*time.Millisecond+rtt/4 && seq == o.ack:
+	// The dup ACKs travel to the sender and the repeat travels back, so
+	// near the receiver the repeat comes up to a round trip later.
+	case o.dupAcks >= 2 && at-o.lastDup <= 20*time.Millisecond+rtt+rtt/4 && seq == o.ack:
 		return EvFastRetransmit
 	case at-d.lastAdv < reorder:
 		return EvOutOfOrder

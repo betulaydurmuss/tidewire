@@ -124,6 +124,30 @@ func TestWindowScaling(t *testing.T) {
 	}
 }
 
+func TestFastRetransmitAfterLoss(t *testing.T) {
+	c := newConv(t)
+	c.handshake()
+	// Segment 2 (offset 1000) never reaches the capture point.
+	c.srvData(50, 0, 1000)
+	c.srvData(50.1, 2000, 1000)
+	c.srvData(50.2, 3000, 1000)
+	c.srvData(50.3, 4000, 1000)
+	c.cliAck(50.4, 1000, 60000)
+	c.cliAck(50.5, 1000, 60000)
+	c.cliAck(50.6, 1000, 60000)
+	c.cliAck(50.7, 1000, 60000)
+	c.srvData(90, 1000, 1000)
+	c.cliAck(90.1, 5000, 60000)
+	f := c.flow()
+	d := f.Dirs[ToClient]
+	if d.Counts[EvLost] != 1 || d.Counts[EvFastRetransmit] != 1 || f.Dirs[ToServer].Counts[EvDupACK] != 3 {
+		t.Fatalf("server %v client %v", d.Counts, f.Dirs[ToServer].Counts)
+	}
+	if d.Unique != 5000 || d.Bytes != 5000 {
+		t.Fatalf("unique %d bytes %d", d.Unique, d.Bytes)
+	}
+}
+
 func TestRTOAndSpurious(t *testing.T) {
 	c := newConv(t)
 	c.handshake()
