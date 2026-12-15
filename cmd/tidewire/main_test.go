@@ -71,7 +71,7 @@ func TestAnalyze(t *testing.T) {
 	if code, _, stderr := call("analyze", "-min-grade", "Z", file); code != 1 || !strings.Contains(stderr, "grade") {
 		t.Fatalf("%d %s", code, stderr)
 	}
-	code, out, _ = call("analyze", "-format", "markdown", file, file)
+	code, out, _ = call("analyze", "-format", "markdown", file, filepath.Join(filepath.Dir(file), "*.pcap"))
 	if code != 0 || strings.Count(out, "# TCP behaviour") != 2 {
 		t.Fatalf("two files: %d", code)
 	}
@@ -83,6 +83,9 @@ func TestAnalyzeBadFiles(t *testing.T) {
 	_ = os.WriteFile(text, []byte("these are not packets"), 0o600)
 	if code, _, stderr := call("analyze", text); code != 1 || !strings.Contains(stderr, "not a pcap") {
 		t.Fatalf("%d %s", code, stderr)
+	}
+	if code, _, stderr := call("analyze", filepath.Join(dir, "*.nothing")); code != 1 || !strings.Contains(stderr, "no files match") {
+		t.Fatal(stderr)
 	}
 	if code, _, _ := call("analyze", filepath.Join(dir, "missing.pcap")); code != 1 {
 		t.Fatal("missing file")

@@ -74,7 +74,11 @@ func serveCmd(args []string, stdout, stderr io.Writer) error {
 	if *follow {
 		mode = "follow"
 	}
-	for _, name := range fs.Args() {
+	names, err := expand(fs.Args())
+	if err != nil {
+		return err
+	}
+	for _, name := range names {
 		if err := open(ctx, set, name, *follow, cfg, log); err != nil {
 			return err
 		}
@@ -137,6 +141,27 @@ func open(ctx context.Context, set *capture.Set, name string, follow bool, cfg f
 		c.SetLive(false)
 	}()
 	return nil
+}
+
+// expand resolves glob patterns itself, for shells and containers that do
+// not; a pattern that matches nothing is an error.
+func expand(args []string) ([]string, error) {
+	var out []string
+	for _, a := range args {
+		if !strings.ContainsAny(a, "*?[") {
+			out = append(out, a)
+			continue
+		}
+		m, err := filepath.Glob(a)
+		if err != nil {
+			return nil, err
+		}
+		if len(m) == 0 {
+			return nil, fmt.Errorf("%s: no files match", a)
+		}
+		out = append(out, m...)
+	}
+	return out, nil
 }
 
 func demoCmd(args []string, stdout, stderr io.Writer) error {

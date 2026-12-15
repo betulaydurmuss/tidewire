@@ -62,8 +62,12 @@ func analyzeCmd(args []string, stdout, stderr io.Writer) error {
 			return fmt.Errorf("grade %q: want a letter from A to F", g)
 		}
 	}
+	names, err := expand(fs.Args())
+	if err != nil {
+		return err
+	}
 	failed := false
-	for i, name := range fs.Args() {
+	for i, name := range names {
 		c, err := load(context.Background(), name, os.Stdin)
 		if err != nil {
 			return err
