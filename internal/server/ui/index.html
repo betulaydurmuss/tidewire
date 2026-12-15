@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>tidewire</title>
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="styles.css">
+<script type="module" src="app.js"></script>
+</head>
+<body>
+<div class="shell">
+  <aside class="almanac">
+    <a class="mark" href="#/overview" aria-label="tidewire overview">
+      <svg viewBox="0 0 28 16" aria-hidden="true"><path d="M1 11 C5 4, 9 4, 13 9 S21 14, 27 5"/><path class="low" d="M1 14 H27"/></svg>
+      <span>tidewire</span>
+    </a>
+    <nav aria-label="Pages">
+      <a href="#/overview" data-page="overview">Overview</a>
+      <a href="#/flows" data-page="flows">Connections</a>
+      <a href="#/findings" data-page="findings">Findings</a>
+      <a href="#/captures" data-page="captures">Captures</a>
+      <a href="#/about" data-page="about">About</a>
+    </nav>
+    <div class="almanac-foot">
+      <label class="label" for="capture-pick">Capture</label>
+      <select id="capture-pick"></select>
+      <p id="capture-line" class="capture-line"></p>
+      <p id="conn" class="conn"></p>
+    </div>
+  </aside>
+  <main id="page" tabindex="-1"></main>
+</div>
+<div id="tip" class="tip" role="tooltip" hidden></div>
+</body>
+</html>
