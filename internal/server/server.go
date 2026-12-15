@@ -73,6 +73,7 @@ func New(opt Options) *Server {
 	s.mux.Handle("GET /api/captures/{id}", s.guard(s.view))
 	s.mux.Handle("GET /api/captures/{id}/flows/{flow}", s.guard(s.detail))
 	s.mux.Handle("GET /api/captures/{id}/report", s.guard(s.report))
+	s.mux.Handle("GET /api/stream", s.guard(s.stream))
 	s.mux.Handle("GET /", uiHandler())
 	return s
 }
@@ -190,6 +191,62 @@ func safeName(s string) string {
 		out = out[:80]
 	}
 	return out
+}
+
+// stream sends the capture list whenever it changes, at most twice a
+// second, plus a heartbeat comment.
+func (s *Server) stream(w http.ResponseWriter, r *http.Request) {
+	fl, ok := w.(http.Flusher)
+	if !ok {
+		writeError(w, http.StatusInternalServerError, "streaming unsupported")
+		return
+	}
+	h := w.Header()
+	h.Set("Content-Type", "text/event-stream")
+	h.Set("Cache-Control", "no-cache")
+	h.Set("X-Accel-Buffering", "no")
+	changes, cancel := s.opt.Set.Subscribe()
+	defer cancel()
+	if err := sse(w, "hello", s.opt.Set.Infos()); err != nil {
+		return
+	}
+	fl.Flush()
+	beat := time.NewTicker(s.opt.Heartbeat)
+	defer beat.Stop()
+	tick := time.NewTicker(500 * time.Millisecond)
+	defer tick.Stop()
+	dirty := false
+	for {
+		select {
+		case <-r.Context().Done():
+			return
+		case <-beat.C:
+			if _, err := fmt.Fprint(w, ": beat\n\n"); err != nil {
+				return
+			}
+			fl.Flush()
+		case <-changes:
+			dirty = true
+		case <-tick.C:
+			if !dirty {
+				continue
+			}
+			dirty = false
+			if err := sse(w, "captures", s.opt.Set.Infos()); err != nil {
+				return
+			}
+			fl.Flush()
+		}
+	}
+}
+
+func sse(w http.ResponseWriter, event string, v any) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	_, err = fmt.Fprintf(w, "event: %s\ndata: %s\n\n", event, b)
+	return err
 }
 
 func writeJSON(w http.ResponseWriter, code int, v any) {
