@@ -85,14 +85,19 @@ type Reader interface {
 // NewReader detects the format from the first four bytes.
 func NewReader(r io.Reader) (Reader, error) {
 	br := bufio.NewReaderSize(r, 64*1024)
-	_, err := br.Peek(4)
+	head, err := br.Peek(4)
 	if err != nil {
 		if errors.Is(err, io.EOF) {
 			return nil, fmt.Errorf("%w: file is shorter than a header", ErrFormat)
 		}
 		return nil, err
 	}
-	return newClassic(br)
+	switch {
+	case binary.LittleEndian.Uint32(head) == 0x0a0d0d0a:
+		return newNG(br)
+	default:
+		return newClassic(br)
+	}
 }
 
 // classic reads the original libpcap format.
