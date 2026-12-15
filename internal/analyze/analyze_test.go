@@ -213,3 +213,27 @@ func TestFormatting(t *testing.T) {
 		t.Fatal("rate")
 	}
 }
+
+func TestSummary(t *testing.T) {
+	good := newScript()
+	good.open(30)
+	good.bulk(40, 50_000, 4096, nil)
+	gf, gr := good.result(t)
+
+	bad := newScript()
+	bad.pkt(0, true, 100, 0, decode.SYN, 0, 65535, decode.Options{WScale: -1})
+	bad.pkt(1, false, 0, 101, decode.RST|decode.ACK, 0, 0, decode.Options{WScale: -1})
+	bf, br := bad.result(t)
+
+	rows := []Row{RowOf(gf, gr, t0), RowOf(bf, br, t0)}
+	s := Summarize(rows, []Result{gr, br}, time.Second)
+	if s.Flows != 2 || s.Grades["A"] != 1 || s.Limiters[LimitHandshake] != 1 || s.Findings[Bad] != 1 {
+		t.Fatalf("%+v", s)
+	}
+	if len(s.Worst) != 1 || s.Worst[0].Grade == "A" || s.MedianRTT == 0 {
+		t.Fatalf("worst %+v median %v", s.Worst, s.MedianRTT)
+	}
+	if len(rows[1].Marks) != 1 || rows[1].Marks[0].Kind != "reset" || rows[1].Worst != "Connection refused" {
+		t.Fatalf("marks %+v", rows[1])
+	}
+}
