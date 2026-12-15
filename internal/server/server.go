@@ -18,6 +18,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/betulaydurmuss/tidewire/internal/analyze"
 	"github.com/betulaydurmuss/tidewire/internal/capture"
 	"github.com/betulaydurmuss/tidewire/internal/flow"
 	"github.com/betulaydurmuss/tidewire/internal/report"
@@ -76,6 +77,7 @@ func New(opt Options) *Server {
 	s.mux.Handle("POST /api/captures", s.guard(s.upload))
 	s.mux.Handle("GET /api/captures/{id}", s.guard(s.view))
 	s.mux.Handle("GET /api/captures/{id}/flows/{flow}", s.guard(s.detail))
+	s.mux.Handle("GET /api/captures/{id}/findings", s.guard(s.findings))
 	s.mux.Handle("GET /api/captures/{id}/report", s.guard(s.report))
 	s.mux.Handle("GET /api/stream", s.guard(s.stream))
 	s.mux.Handle("GET /", uiHandler())
@@ -125,6 +127,31 @@ func (s *Server) view(w http.ResponseWriter, r *http.Request) {
 	if c := s.capture(w, r); c != nil {
 		writeJSON(w, http.StatusOK, c.View())
 	}
+}
+
+// flowFinding is one finding with the flow it belongs to.
+type flowFinding struct {
+	analyze.Finding
+	Flow   int    `json:"flow"`
+	Client string `json:"client"`
+	Server string `json:"server"`
+	Grade  string `json:"grade"`
+}
+
+func (s *Server) findings(w http.ResponseWriter, r *http.Request) {
+	c := s.capture(w, r)
+	if c == nil {
+		return
+	}
+	v := c.View()
+	out := []flowFinding{}
+	for i, res := range v.Results {
+		row := v.Rows[i]
+		for _, f := range res.Findings {
+			out = append(out, flowFinding{f, row.ID, row.Client, row.Server, row.Grade})
+		}
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 func (s *Server) detail(w http.ResponseWriter, r *http.Request) {
