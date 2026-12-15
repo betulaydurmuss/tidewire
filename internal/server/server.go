@@ -5,9 +5,12 @@ package server
 
 import (
 	"bytes"
+	"context"
 	"crypto/subtle"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"path"
@@ -70,6 +73,7 @@ func New(opt Options) *Server {
 	s.mux.Handle("GET /api/captures", s.guard(func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, http.StatusOK, s.opt.Set.Infos())
 	}))
+	s.mux.Handle("POST /api/captures", s.guard(s.upload))
 	s.mux.Handle("GET /api/captures/{id}", s.guard(s.view))
 	s.mux.Handle("GET /api/captures/{id}/flows/{flow}", s.guard(s.detail))
 	s.mux.Handle("GET /api/captures/{id}/report", s.guard(s.report))
@@ -191,6 +195,38 @@ func safeName(s string) string {
 		out = out[:80]
 	}
 	return out
+}
+
+// upload reads a capture file posted as the request body.
+func (s *Server) upload(w http.ResponseWriter, r *http.Request) {
+	if s.opt.MaxUpload <= 0 {
+		writeError(w, http.StatusForbidden, "uploads are turned off")
+		return
+	}
+	name := safeName(r.URL.Query().Get("name"))
+	body := http.MaxBytesReader(w, r.Body, s.opt.MaxUpload)
+	// Read into memory first so a refused file leaves no capture behind.
+	data, err := io.ReadAll(body)
+	if err != nil {
+		var tooBig *http.MaxBytesError
+		if errors.As(err, &tooBig) {
+			writeError(w, http.StatusRequestEntityTooLarge, fmt.Sprintf("capture is larger than %d bytes", s.opt.MaxUpload))
+			return
+		}
+		writeError(w, http.StatusBadRequest, "reading upload: "+err.Error())
+		return
+	}
+	probe := capture.New("probe", name, "upload", s.opt.Flow)
+	if err := probe.ReadFrom(context.Background(), bytes.NewReader(data[:min(len(data), 64<<10)])); err != nil && probe.Info().Format == "" {
+		writeError(w, http.StatusUnsupportedMediaType, err.Error())
+		return
+	}
+	c := s.opt.Set.Add(name, "upload", s.opt.Flow)
+	if err := c.ReadFrom(r.Context(), bytes.NewReader(data)); err != nil {
+		c.SetError(err)
+	}
+	s.opt.Log.Info("capture uploaded", "name", name, "bytes", len(data), "packets", c.Info().Stats.Packets)
+	writeJSON(w, http.StatusCreated, c.Info())
 }
 
 // stream sends the capture list whenever it changes, at most twice a
