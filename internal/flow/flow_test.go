@@ -1,0 +1,125 @@
+package flow
+
+import (
+	"net/netip"
+	"testing"
+	"time"
+
+	"github.com/betulaydurmuss/tidewire/internal/decode"
+)
+
+var (
+	cli = netip.MustParseAddrPort("192.0.2.10:51000")
+	srv = netip.MustParseAddrPort("198.51.100.20:443")
+	t0  = time.Date(2026, 5, 1, 12, 0, 0, 0, time.UTC)
+)
+
+// conv drives an engine with one connection.
+type conv struct {
+	t      *testing.T
+	e      *Engine
+	now    time.Time
+	cisn   uint32
+	sisn   uint32
+	cwnd   uint16
+	swnd   uint16
+	cscale int8
+	sscale int8
+}
+
+func newConv(t *testing.T) *conv {
+	return &conv{t: t, e: New(Config{}), now: t0, cisn: 1000, sisn: 5000, cwnd: 65535, swnd: 65535, cscale: -1, sscale: -1}
+}
+
+func (c *conv) at(ms float64) *conv {
+	c.now = t0.Add(time.Duration(ms * float64(time.Millisecond)))
+	return c
+}
+
+func (c *conv) send(fromClient bool, seq, ack uint32, fl decode.Flags, n int, win uint16, opt decode.Options) {
+	p := decode.Packet{PayloadLen: n}
+	p.TCP = decode.TCP{Seq: seq, Ack: ack, Flags: fl, Window: win, Opt: opt}
+	a, b := cli, srv
+	if !fromClient {
+		a, b = srv, cli
+	}
+	p.Src, p.Dst = a.Addr(), b.Addr()
+	p.TCP.SrcPort, p.TCP.DstPort = a.Port(), b.Port()
+	c.e.Feed(c.now, p)
+}
+
+// handshake at 0, 40 and 41 ms.
+func (c *conv) handshake() {
+	c.at(0).send(true, c.cisn, 0, decode.SYN, 0, c.cwnd, decode.Options{MSS: 1460, WScale: c.cscale, SACKPermitted: true})
+	c.at(40).send(false, c.sisn, c.cisn+1, decode.SYN|decode.ACK, 0, c.swnd, decode.Options{MSS: 1400, WScale: c.sscale})
+	c.at(41).send(true, c.cisn+1, c.sisn+1, decode.ACK, 0, c.cwnd, decode.Options{WScale: -1})
+}
+
+// srvData sends n bytes at relative offset off from the server.
+func (c *conv) srvData(ms float64, off, n int) {
+	c.at(ms).send(false, c.sisn+1+uint32(off), c.cisn+1, decode.ACK, n, c.swnd, decode.Options{WScale: -1})
+}
+
+// cliAck acknowledges relative offset off of the server's data.
+func (c *conv) cliAck(ms float64, off int, win uint16) {
+	c.at(ms).send(true, c.cisn+1, c.sisn+1+uint32(off), decode.ACK, 0, win, decode.Options{WScale: -1})
+}
+
+func (c *conv) flow() *Flow {
+	fs := c.e.Flows()
+	if len(fs) != 1 {
+		c.t.Fatalf("want 1 flow, got %d", len(fs))
+	}
+	fs[0].Finish()
+	return fs[0]
+}
+
+func TestHandshake(t *testing.T) {
+	c := newConv(t)
+	c.handshake()
+	f := c.flow()
+	hs := f.Handshake
+	if !hs.SawSYN || !hs.SawSYNACK || !hs.SawACK || f.State != StateEstablished {
+		t.Fatalf("handshake %+v state %s", hs, f.State)
+	}
+	if hs.ServerRTT != 40*time.Millisecond || hs.ClientRTT != time.Millisecond {
+		t.Fatalf("rtts %v %v", hs.ServerRTT, hs.ClientRTT)
+	}
+	if f.Client != cli.String() || f.Server != srv.String() || f.Midstream {
+		t.Fatalf("sides %s %s", f.Client, f.Server)
+	}
+	if f.Dirs[ToServer].MSS != 1460 || f.Dirs[ToClient].MSS != 1400 || !f.Dirs[ToServer].SACK {
+		t.Fatalf("options %+v %+v", f.Dirs[0], f.Dirs[1])
+	}
+}
+
+func TestSYNRetryAndRefused(t *testing.T) {
+	c := newConv(t)
+	c.at(0).send(true, c.cisn, 0, decode.SYN, 0, 1000, decode.Options{WScale: -1})
+	c.at(1000).send(true, c.cisn, 0, decode.SYN, 0, 1000, decode.Options{WScale: -1})
+	c.at(1040).send(false, 0, c.cisn+1, decode.RST|decode.ACK, 0, 0, decode.Options{WScale: -1})
+	f := c.flow()
+	if f.Handshake.SYNRetries != 1 || f.State != StateRefused || f.Dirs[ToClient].Counts[EvRefused] != 1 {
+		t.Fatalf("%+v %s %v", f.Handshake, f.State, f.Dirs[ToClient].Counts)
+	}
+}
+
+func TestWindowScaling(t *testing.T) {
+	c := newConv(t)
+	c.cscale, c.sscale = 7, 2
+	c.handshake()
+	c.srvData(50, 0, 1000)
+	c.cliAck(51, 1000, 100)
+	f := c.flow()
+	if got := f.Dirs[ToServer].Window; got != 100<<7 {
+		t.Fatalf("client window %d", got)
+	}
+	// Only one side offering the option: no scaling.
+	c = newConv(t)
+	c.cscale = 7
+	c.handshake()
+	c.cliAck(51, 0, 100)
+	if got := c.flow().Dirs[ToServer].Window; got != 100 {
+		t.Fatalf("unscaled window %d", got)
+	}
+}
